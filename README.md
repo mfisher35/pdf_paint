@@ -32,5 +32,6 @@ Each OS builds its own installers (.msi/.exe on Windows, .dmg/.app on macOS, .Ap
 - Text: Arial, Times New Roman, or Courier New, 8–72pt, bold / italic / underline, opaque or transparent background.
 - Pictures: JPG, PNG, BMP (BMP is converted to PNG). Insert from the tool, drag & drop, or paste. Drag to move, use the handles to resize (Shift keeps proportions).
 - Undo / redo, cut / copy / paste / duplicate, arrow-key nudging, bring to front / send to back, zoom.
+- Links in the PDF work with the Select tool and the Text tool's Select mode: web and email links open in your browser or mail app, and links to other pages jump there.
 - Redact draws black boxes that always sit on top of everything else.
 - Save as PDF: drawings, text and images are written as vector PDF content on top of the original pages. With "Permanently remove content under redactions" checked (the default), pages that have redactions are flattened to 216 DPI images, so the covered text really is gone. Without it, or with a plain black rectangle, the box only covers the text and it can still be copied out.

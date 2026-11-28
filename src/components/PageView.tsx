@@ -5,6 +5,7 @@ import { renderPage } from '../render';
 import { LINE_HEIGHT, TEXT_PAD, fontStyle } from '../text';
 import { paintOrder } from '../draw';
 import { floodRegion, pageImage, pixelColor, regionOutline, regionToPng, shapeRegion, type Region } from '../raster';
+import { linkAt, pageLinks, type PageLink } from '../links';
 import { AnnotationView } from './AnnotationView';
 
 /** Set `true` once the element is near the viewport, `false` once it scrolls far away. */
@@ -65,16 +66,51 @@ function PageText({ src, scale }: { src: number; scale: number }) {
   return <div ref={ref} className="textLayer" style={{ '--total-scale-factor': scale } as React.CSSProperties} />;
 }
 
+/** The PDF's own links on a page, loaded once it's near the viewport. */
+function usePageLinks(src: number | null, near: boolean) {
+  const { pdf } = useEditor();
+  const [links, setLinks] = useState<PageLink[]>([]);
+  useEffect(() => {
+    if (!near || src === null) return;
+    let cancelled = false;
+    pageLinks(pdf, src).then((l) => !cancelled && setLinks(l));
+    return () => {
+      cancelled = true;
+    };
+  }, [pdf, src, near]);
+  return src === null ? [] : links;
+}
+
+/** Clickable link areas over the text layer, which would otherwise swallow the clicks. */
+function LinkLayer({ links, page }: { links: PageLink[]; page: string }) {
+  const { zoom, followLink } = useEditor();
+  return (
+    <div className="link-layer">
+      {links.map((l, i) => (
+        <div
+          key={i}
+          className="link"
+          title={l.url}
+          style={{ left: l.x * zoom, top: l.y * zoom, width: l.w * zoom, height: l.h * zoom }}
+          onClick={() => followLink(l, page)}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function PageView({ entry }: { entry: PageEntry }) {
   const { zoom, tool, style } = useEditor();
   const ref = useRef<HTMLDivElement>(null);
   const near = useNearViewport(ref);
   const selectText = tool === 'text' && style.textMode === 'select' && near && entry.src !== null;
+  const links = usePageLinks(entry.src, near);
   return (
     <div className="page" ref={ref} data-page={entry.id} style={{ width: entry.w * zoom, height: entry.h * zoom }}>
       <PageCanvas src={entry.src} scale={zoom} near={near} />
-      <AnnotationLayer entry={entry} />
+      <AnnotationLayer entry={entry} links={links} />
       {selectText && <PageText src={entry.src!} scale={zoom} />}
+      {selectText && links.length > 0 && <LinkLayer links={links} page={entry.id} />}
     </div>
   );
 }
@@ -96,7 +132,7 @@ function eraserCursor(size: number) {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${s >> 1} ${s >> 1}, crosshair`;
 }
 
-function AnnotationLayer({ entry }: { entry: PageEntry }) {
+function AnnotationLayer({ entry, links }: { entry: PageEntry; links: PageLink[] }) {
   const page = entry.id;
   const size = entry;
   const ed = useEditor();
@@ -105,6 +141,8 @@ function AnnotationLayer({ entry }: { entry: PageEntry }) {
   const [draft, setDraft] = useState<Annotation | null>(null);
   /** The rectangle / ellipse being dragged out by a marquee select tool. */
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number; ellipse: boolean } | null>(null);
+  /** The PDF link under the pointer, when the Select tool would follow it on click. */
+  const [hoverLink, setHoverLink] = useState<PageLink | null>(null);
   /** Set while a fill / pick / wand click is rendering the page, so clicks don't pile up. */
   const rasterBusy = useRef(false);
 
@@ -428,6 +466,15 @@ function AnnotationLayer({ entry }: { entry: PageEntry }) {
       startMarquee(e);
       return;
     }
+    if (tool === 'select' && !hit) {
+      // Clicking a link on the page itself (not an object drawn over it) follows the link.
+      const link = linkAt(links, toPt(e));
+      if (link) {
+        ed.select(null);
+        ed.followLink(link, page);
+        return;
+      }
+    }
     if (tool === 'select' || tool === 'wand') {
       if (hit) {
         ed.select(hit.id);
@@ -453,11 +500,20 @@ function AnnotationLayer({ entry }: { entry: PageEntry }) {
   return (
     <div
       ref={layerRef}
-      className={`layer tool-${tool}`}
+      className={`layer tool-${tool}${hoverLink ? ' over-link' : ''}`}
       style={tool === 'eraser' ? { cursor: eraserCursor(style.eraserSize * zoom) } : undefined}
+      title={hoverLink?.url}
       onPointerDown={onPointerDown}
-      onPointerMove={(e) => cursorStore.set(toPt(e))}
-      onPointerLeave={() => cursorStore.set(null)}
+      onPointerMove={(e) => {
+        const pt = toPt(e);
+        cursorStore.set(pt);
+        const overAnn = (e.target as HTMLElement).closest('[data-id], .selection');
+        setHoverLink(tool === 'select' && !overAnn && !e.buttons ? linkAt(links, pt) ?? null : null);
+      }}
+      onPointerLeave={() => {
+        cursorStore.set(null);
+        setHoverLink(null);
+      }}
     >
       {anns.map((a) => (
         <AnnotationView key={a.id} a={a} scale={zoom} hidden={a.id === editingAnn?.id} />

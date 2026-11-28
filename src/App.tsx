@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Annotation, EditState, PageEntry, Style, Tool } from './types';
 import { historyReducer } from './history';
+import { resolveDest, type PageLink } from './links';
 import type { PDFDocumentProxy } from './render';
 import { clearStored, loadStoredDoc, loadStoredEdits, storeDoc, storeEdits } from './persist';
 import {
@@ -47,7 +48,7 @@ const TOOL_KEYS: Record<string, Tool> = {
   r: 'redact', p: 'pencil', l: 'line', b: 'rect', e: 'ellipse', t: 'text', i: 'image',
 };
 const TOOL_HINTS: Record<Tool, string> = {
-  select: 'Click an object to select it. Drag to move, drag handles to resize (Shift keeps proportions).',
+  select: 'Click an object to select it. Drag to move, drag handles to resize (Shift keeps proportions). Click a link to follow it.',
   'rect-select': 'Drag a rectangle to cut out that part of the page. Drag it to move it, or press Del to erase it. Shift draws a square.',
   'ellipse-select': 'Drag an ellipse to cut out that part of the page. Drag it to move it, or press Del to erase it. Shift draws a circle.',
   wand: 'Click a shape on the page to select it. Drag it to move it, or press Del to erase it.',
@@ -555,6 +556,35 @@ export default function App() {
       ws.scrollTop += r.top + at.y * next - client.y;
     });
   };
+  // ---------- Links ----------
+
+  const followLink = async (link: PageLink, from: string) => {
+    if (link.url) {
+      if (IS_DESKTOP) import('./desktop').then((d) => d.openUrl(link.url!));
+      else window.open(link.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (!doc) return;
+    const pages = editsRef.current.pages;
+    let target: PageEntry | undefined;
+    let y: number | null = null;
+    if (link.dest) {
+      const d = await resolveDest(doc.pdf, link.dest).catch(() => null);
+      if (!d) return;
+      // The page may have been moved, copied or deleted; go to its first remaining copy.
+      target = pages.find((p) => p.src === d.src);
+      y = d.y;
+    } else {
+      const i = pages.findIndex((p) => p.id === from);
+      const at = { FirstPage: 0, LastPage: pages.length - 1, NextPage: i + 1, PrevPage: i - 1 }[link.action ?? ''];
+      target = at === undefined ? undefined : pages[at];
+    }
+    if (!target) return;
+    gotoPage(target.id);
+    const ws = workspaceRef.current;
+    if (ws && y !== null) ws.scrollTop += y * zoom;
+  };
+
   const fitWidth = () => {
     const ws = workspaceRef.current;
     if (!ws || !doc) return;
@@ -771,7 +801,7 @@ export default function App() {
     () =>
       doc && {
         pdf: doc.pdf, edits, dispatch, zoom, tool, setTool, style, selectedId, select,
-        editing, startEditing, finishEditing, currentPage, insertImageAt: pickImage, pickColor, lift, magnify,
+        editing, startEditing, finishEditing, currentPage, insertImageAt: pickImage, pickColor, lift, magnify, followLink,
       },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [doc, edits, zoom, tool, style, selectedId, editing, currentPage],

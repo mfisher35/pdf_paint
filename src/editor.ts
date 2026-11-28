@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Annotation, EditState, ImageAnn, PageEntry, Style, StrokeAnn, TextAnn, Tool } from './types';
 import type { HistoryAction } from './history';
 import type { PDFDocumentProxy } from './render';
+import type { PageLink } from './links';
 import { layoutText, textHeight } from './text';
 
 export interface TextEditSession {
@@ -34,6 +35,8 @@ export interface EditorApi {
   lift: (hole: ImageAnn, extract: ImageAnn) => void;
   /** Magnifier click: step to the next (or previous) magnifier level, keeping `at` (page points) under the pointer. */
   magnify: (dir: 1 | -1, page: string, at: { x: number; y: number }, client: { x: number; y: number }) => void;
+  /** Open a link's URL, or jump to the page it points to. `from` is the page the link was clicked on. */
+  followLink: (link: PageLink, from: string) => void;
 }
 
 export const EditorContext = createContext<EditorApi | null>(null);

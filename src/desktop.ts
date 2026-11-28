@@ -32,3 +32,6 @@ export async function handleOpenedFiles(onOpen: (name: string, bytes: Uint8Array
   await listen('file-opened', () => void take().catch(() => {}));
   return take();
 }
+
+/** Opens a link from the PDF in the default browser (or mail client) instead of the app's webview. */
+export { openUrl } from '@tauri-apps/plugin-opener';
