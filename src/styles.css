@@ -168,6 +168,20 @@ select { padding-right: 2px; }
 .link-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .link-layer .link { position: absolute; pointer-events: auto; cursor: pointer; }
 .ann { position: absolute; }
+.search-layer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.search-layer .hit { position: absolute; background: #ff0; mix-blend-mode: multiply; }
+.search-layer .hit.current { background: #ff9000; outline: 1px solid #c00; }
+
+/* ---------- Find bar ---------- */
+.findbar {
+  display: flex; gap: 6px; align-items: center; padding: 3px 4px; margin-bottom: 2px;
+  box-shadow: var(--raised);
+}
+.findbar input[type='text'] { width: 200px; }
+.findbar .check { display: flex; align-items: center; gap: 3px; margin: 0; }
+.findbar .count { min-width: 80px; color: #333; }
+.findbar .count.none { color: #a00; }
+.findbar .close { margin-left: auto; }
 
 /* pdf.js text layer for the text tool's Select mode (trimmed from pdfjs-dist/web/pdf_viewer.css). */
 .textLayer {

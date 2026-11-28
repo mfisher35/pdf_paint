@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 import type { Annotation, EditState, PageEntry, Style, Tool } from './types';
 import { historyReducer } from './history';
 import { resolveDest, type PageLink } from './links';
+import { findAll, type SearchHit } from './search';
 import type { PDFDocumentProxy } from './render';
 import { clearStored, loadStoredDoc, loadStoredEdits, storeDoc, storeEdits } from './persist';
 import {
@@ -85,6 +86,13 @@ export default function App() {
   const [dialog, setDialog] = useState<'save' | 'about' | { error: string } | { addAfter: string | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [find, setFind] = useState<{ query: string; matchCase: boolean } | null>(null);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hitIdx, setHitIdx] = useState(-1);
+  /** The query (with its match-case flag) that `hits` were found for. */
+  const [hitsFor, setHitsFor] = useState('');
+  /** Bumped to focus (and select) the find box again, e.g. on a second Ctrl+F. */
+  const [findFocus, setFindFocus] = useState(0);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -591,6 +599,81 @@ export default function App() {
     applyZoom((ws.clientWidth - 56) / Math.max(...edits.pages.map((p) => p.w)));
   };
 
+  // ---------- Find ----------
+
+  const scrollToHit = (h: SearchHit) => {
+    setCurrentPage(h.page);
+    requestAnimationFrame(() => {
+      const ws = workspaceRef.current;
+      const el = ws?.querySelector<HTMLElement>(`[data-page="${h.page}"]`);
+      if (!ws || !el) return;
+      const r = h.rects[0];
+      const top = el.offsetTop + r.y * zoom;
+      const left = el.offsetLeft + r.x * zoom;
+      // Only scroll when the match isn't already comfortably in view.
+      if (top < ws.scrollTop + 20 || top + r.h * zoom > ws.scrollTop + ws.clientHeight - 20) {
+        ws.scrollTop = top - ws.clientHeight / 3;
+      }
+      if (left < ws.scrollLeft || left + r.w * zoom > ws.scrollLeft + ws.clientWidth) {
+        ws.scrollLeft = left - ws.clientWidth / 2;
+      }
+    });
+  };
+
+  // Search as the query changes, and again when pages or text boxes change. A new query starts from the current page.
+  const lastQuery = useRef('');
+  const searchText = find && `${find.matchCase ? 1 : 0}${find.query}`;
+  const textBoxes = edits.annotations.filter((a) => a.type === 'text');
+  useEffect(() => {
+    if (!doc || !find || !find.query.trim()) {
+      setHits([]);
+      setHitIdx(-1);
+      setHitsFor('');
+      lastQuery.current = '';
+      return;
+    }
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      const found = await findAll(doc.pdf, editsRef.current, find.query, find.matchCase);
+      if (cancelled) return;
+      setHits(found);
+      setHitsFor(searchText!);
+      if (searchText !== lastQuery.current) {
+        lastQuery.current = searchText!;
+        const pages = editsRef.current.pages.map((p) => p.id);
+        const from = pages.indexOf(currentPage);
+        const i = found.findIndex((h) => pages.indexOf(h.page) >= from);
+        const idx = found.length ? Math.max(0, i) : -1;
+        setHitIdx(idx);
+        if (idx >= 0) scrollToHit(found[idx]);
+      } else {
+        setHitIdx((i) => Math.min(i, found.length - 1));
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, searchText, edits.pages, JSON.stringify(textBoxes)]);
+
+  const openFind = () => {
+    if (!doc) return;
+    if (!find) {
+      // Start with the text selected on the page, if any.
+      const sel = window.getSelection()?.toString().trim() ?? '';
+      setFind({ query: sel.length < 100 ? sel : '', matchCase: false });
+    }
+    setFindFocus((n) => n + 1);
+  };
+  const closeFind = () => setFind(null);
+  const stepHit = (dir: 1 | -1) => {
+    if (!hits.length) return;
+    const i = (hitIdx + dir + hits.length) % hits.length;
+    setHitIdx(i);
+    scrollToHit(hits[i]);
+  };
+
   // ---------- Save ----------
 
   const save = async (fileName: string, flattenRedacted: boolean) => {
@@ -644,6 +727,16 @@ export default function App() {
     if (mod && k === 'o') {
       e.preventDefault();
       pdfInput.current?.click();
+      return;
+    }
+    if (doc && !dialog && mod && k === 'f') {
+      e.preventDefault();
+      openFind();
+      return;
+    }
+    if (doc && !dialog && find && k === 'f3') {
+      e.preventDefault();
+      stepHit(e.shiftKey ? -1 : 1);
       return;
     }
     if (!doc || isTyping(e.target) || dialog) return;
@@ -758,6 +851,10 @@ export default function App() {
         { label: 'Paste', shortcut: 'Ctrl+V', disabled: !doc || !clipboard.current, onClick: () => clipboard.current && pasteAnn(clipboard.current) },
         { label: 'Duplicate', shortcut: 'Ctrl+D', disabled: !selected, onClick: () => selected && pasteAnn(selected, selected.page) },
         { label: 'Clear Selection', shortcut: 'Del', disabled: !selected, onClick: deleteSelected },
+        'sep',
+        { label: 'Find…', shortcut: 'Ctrl+F', disabled: !doc, onClick: openFind },
+        { label: 'Find Next', shortcut: 'F3', disabled: !hits.length, onClick: () => stepHit(1) },
+        { label: 'Find Previous', shortcut: 'Shift+F3', disabled: !hits.length, onClick: () => stepHit(-1) },
       ],
     },
     {
@@ -802,9 +899,10 @@ export default function App() {
       doc && {
         pdf: doc.pdf, edits, dispatch, zoom, tool, setTool, style, selectedId, select,
         editing, startEditing, finishEditing, currentPage, insertImageAt: pickImage, pickColor, lift, magnify, followLink,
+        searchHits: hits, searchIndex: hitIdx,
       },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [doc, edits, zoom, tool, style, selectedId, editing, currentPage],
+    [doc, edits, zoom, tool, style, selectedId, editing, currentPage, hits, hitIdx],
   );
 
   const showFontBar = doc && ((tool === 'text' && style.textMode === 'add') || selected?.type === 'text');
@@ -838,6 +936,19 @@ export default function App() {
             <Thumbnails actions={pageActions} />
             <ToolBox tool={tool} style={style} zoom={zoom} onTool={changeTool} onStyle={updateStyle} onZoom={applyZoom} />
             <div className="main">
+              {find && (
+                <FindBar
+                  query={find.query}
+                  matchCase={find.matchCase}
+                  count={hits.length}
+                  pending={searchText !== hitsFor}
+                  index={hitIdx}
+                  focus={findFocus}
+                  onChange={(patch) => setFind({ ...find, ...patch })}
+                  onStep={stepHit}
+                  onClose={closeFind}
+                />
+              )}
               {showFontBar && <FontBar style={style} onStyle={updateStyle} />}
               <div
                 className="workspace"
@@ -959,6 +1070,48 @@ function ZoomSlider({ zoom, disabled, onZoom, onStep }: {
         onDoubleClick={() => onZoom(1)}
       />
       <button className="zoom-btn" disabled={disabled} title="Zoom In" onClick={() => onStep(1)}>+</button>
+    </div>
+  );
+}
+
+/** Find toolbar: search the document's text and step through the matches. */
+function FindBar({ query, matchCase, count, pending, index, focus, onChange, onStep, onClose }: {
+  query: string;
+  matchCase: boolean;
+  count: number;
+  pending: boolean;
+  index: number;
+  focus: number;
+  onChange: (patch: { query?: string; matchCase?: boolean }) => void;
+  onStep: (dir: 1 | -1) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    ref.current?.select();
+  }, [focus]);
+  return (
+    <div className="findbar">
+      <label htmlFor="find">Find what:</label>
+      <input
+        id="find" ref={ref} type="text" value={query} spellCheck={false}
+        onChange={(e) => onChange({ query: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); onStep(e.shiftKey ? -1 : 1); }
+          else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+        }}
+      />
+      <button className="btn" disabled={!count} onClick={() => onStep(-1)}>Previous</button>
+      <button className="btn" disabled={!count} onClick={() => onStep(1)}>Next</button>
+      <label className="check">
+        <input type="checkbox" checked={matchCase} onChange={(e) => onChange({ matchCase: e.target.checked })} />
+        Match case
+      </label>
+      <span className={`count${query.trim() && !pending && !count ? ' none' : ''}`}>
+        {!query.trim() ? '' : pending ? 'Searching…' : count ? `${index + 1} of ${count}` : 'Not found'}
+      </span>
+      <button className="btn close" title="Close" style={{ minWidth: 23 }} onClick={onClose}>✕</button>
     </div>
   );
 }

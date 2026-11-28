@@ -99,6 +99,24 @@ function LinkLayer({ links, page }: { links: PageLink[]; page: string }) {
   );
 }
 
+/** Find results on a page, tinted yellow, with the current one in orange. */
+function SearchLayer({ page }: { page: string }) {
+  const { zoom, searchHits, searchIndex } = useEditor();
+  const boxes = searchHits.flatMap((h, i) => (h.page === page ? h.rects.map((r) => ({ r, current: i === searchIndex })) : []));
+  if (!boxes.length) return null;
+  return (
+    <div className="search-layer">
+      {boxes.map(({ r, current }, i) => (
+        <div
+          key={i}
+          className={`hit${current ? ' current' : ''}`}
+          style={{ left: r.x * zoom, top: r.y * zoom, width: r.w * zoom, height: r.h * zoom }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export function PageView({ entry }: { entry: PageEntry }) {
   const { zoom, tool, style } = useEditor();
   const ref = useRef<HTMLDivElement>(null);
@@ -109,6 +127,7 @@ export function PageView({ entry }: { entry: PageEntry }) {
     <div className="page" ref={ref} data-page={entry.id} style={{ width: entry.w * zoom, height: entry.h * zoom }}>
       <PageCanvas src={entry.src} scale={zoom} near={near} />
       <AnnotationLayer entry={entry} links={links} />
+      <SearchLayer page={entry.id} />
       {selectText && <PageText src={entry.src!} scale={zoom} />}
       {selectText && links.length > 0 && <LinkLayer links={links} page={entry.id} />}
     </div>

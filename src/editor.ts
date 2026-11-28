@@ -3,6 +3,7 @@ import type { Annotation, EditState, ImageAnn, PageEntry, Style, StrokeAnn, Text
 import type { HistoryAction } from './history';
 import type { PDFDocumentProxy } from './render';
 import type { PageLink } from './links';
+import type { SearchHit } from './search';
 import { layoutText, textHeight } from './text';
 
 export interface TextEditSession {
@@ -37,6 +38,9 @@ export interface EditorApi {
   magnify: (dir: 1 | -1, page: string, at: { x: number; y: number }, client: { x: number; y: number }) => void;
   /** Open a link's URL, or jump to the page it points to. `from` is the page the link was clicked on. */
   followLink: (link: PageLink, from: string) => void;
+  /** Find results to highlight, and which of them is the current one (-1 for none). */
+  searchHits: SearchHit[];
+  searchIndex: number;
 }
 
 export const EditorContext = createContext<EditorApi | null>(null);
